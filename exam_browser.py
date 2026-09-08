@@ -31,12 +31,19 @@ ALLOWED_HOST = "exam-examplat.vercel.app"
 
 
 # ============================================================
-# WINDOWS API
+# INITIAL WINDOW SIZE
 # ============================================================
 
-# These functions make fullscreen reliable on Windows.
-# Qt's showFullScreen() can report True while Windows still
-# keeps the actual window at its previous small geometry.
+# Percentage of available screen used before the exam
+# enters true fullscreen.
+
+INITIAL_WIDTH_PERCENT = 0.94
+INITIAL_HEIGHT_PERCENT = 0.92
+
+
+# ============================================================
+# WINDOWS API
+# ============================================================
 
 user32 = ctypes.windll.user32
 
@@ -54,25 +61,20 @@ WS_MAXIMIZE = 0x01000000
 WS_SYSMENU = 0x00080000
 
 
-def force_windows_fullscreen(window):
-    """
-    Force the native Windows window to occupy the complete
-    monitor.
+# ============================================================
+# FORCE TRUE WINDOWS FULLSCREEN
+# ============================================================
 
-    This is intentionally used in addition to Qt's
-    showFullScreen() because Windows can sometimes retain
-    the previous small geometry.
-    """
+def force_windows_fullscreen(window):
 
     try:
 
         hwnd = int(window.winId())
 
-        # ----------------------------------------------------
-        # Get monitor dimensions
-        # ----------------------------------------------------
+        screen = window.screen()
 
-        screen = QApplication.primaryScreen()
+        if screen is None:
+            screen = QApplication.primaryScreen()
 
         if screen is None:
             return
@@ -115,7 +117,7 @@ def force_windows_fullscreen(window):
         )
 
         # ----------------------------------------------------
-        # Force exact monitor geometry
+        # Force exact monitor dimensions
         # ----------------------------------------------------
 
         user32.SetWindowPos(
@@ -135,7 +137,7 @@ def force_windows_fullscreen(window):
         )
 
         # ----------------------------------------------------
-        # Tell Qt that it is fullscreen too
+        # Tell Qt that it is fullscreen
         # ----------------------------------------------------
 
         window.setWindowState(
@@ -147,7 +149,7 @@ def force_windows_fullscreen(window):
         window.show()
 
         # ----------------------------------------------------
-        # Force geometry again through Qt
+        # Force geometry through Qt as well
         # ----------------------------------------------------
 
         window.setGeometry(
@@ -172,18 +174,16 @@ def force_windows_fullscreen(window):
         )
 
 
+# ============================================================
+# RESTORE MAXIMIZED WINDOW
+# ============================================================
+
 def restore_windows_maximized(window):
-    """
-    Restore the application to a normal maximized kiosk
-    window after fullscreen is exited.
-    """
 
     try:
 
-        hwnd = int(window.winId())
-
         # ----------------------------------------------------
-        # Remove Qt fullscreen state
+        # Remove fullscreen state
         # ----------------------------------------------------
 
         window.setWindowState(
@@ -193,28 +193,7 @@ def restore_windows_maximized(window):
         )
 
         # ----------------------------------------------------
-        # Restore normal Windows style
-        # ----------------------------------------------------
-
-        style = user32.GetWindowLongW(
-            hwnd,
-            GWL_STYLE
-        )
-
-        style |= WS_CAPTION
-        style |= WS_THICKFRAME
-        style |= WS_MINIMIZE
-        style |= WS_MAXIMIZE
-        style |= WS_SYSMENU
-
-        user32.SetWindowLongW(
-            hwnd,
-            GWL_STYLE,
-            style
-        )
-
-        # ----------------------------------------------------
-        # Restore frameless kiosk style through Qt
+        # Keep kiosk-style window
         # ----------------------------------------------------
 
         window.setWindowFlags(
@@ -222,13 +201,21 @@ def restore_windows_maximized(window):
             Qt.FramelessWindowHint
         )
 
-        window.showMaximized()
+        # ----------------------------------------------------
+        # Recalculate optimal window size
+        # ----------------------------------------------------
+
+        set_optimal_exam_window_size(
+            window
+        )
+
+        window.show()
 
         window.raise_()
         window.activateWindow()
 
         print(
-            "WINDOW RESTORED TO MAXIMIZED:",
+            "WINDOW RESTORED:",
             window.width(),
             "x",
             window.height()
@@ -243,6 +230,116 @@ def restore_windows_maximized(window):
 
 
 # ============================================================
+# DETECT SCREEN AND SET OPTIMAL EXAM WINDOW
+# ============================================================
+
+def set_optimal_exam_window_size(window):
+
+    screen = window.screen()
+
+    if screen is None:
+        screen = QApplication.primaryScreen()
+
+    if screen is None:
+        return
+
+    # --------------------------------------------------------
+    # availableGeometry excludes Windows taskbar
+    # --------------------------------------------------------
+
+    screen_geometry = screen.availableGeometry()
+
+    screen_x = screen_geometry.x()
+    screen_y = screen_geometry.y()
+
+    screen_width = screen_geometry.width()
+    screen_height = screen_geometry.height()
+
+    # --------------------------------------------------------
+    # Calculate optimal exam window
+    # --------------------------------------------------------
+
+    window_width = int(
+        screen_width * INITIAL_WIDTH_PERCENT
+    )
+
+    window_height = int(
+        screen_height * INITIAL_HEIGHT_PERCENT
+    )
+
+    # --------------------------------------------------------
+    # Safety minimums
+    # --------------------------------------------------------
+
+    window_width = max(
+        window_width,
+        1000
+    )
+
+    window_height = max(
+        window_height,
+        700
+    )
+
+    # --------------------------------------------------------
+    # Never exceed available screen
+    # --------------------------------------------------------
+
+    window_width = min(
+        window_width,
+        screen_width
+    )
+
+    window_height = min(
+        window_height,
+        screen_height
+    )
+
+    # --------------------------------------------------------
+    # Center the window
+    # --------------------------------------------------------
+
+    x = screen_x + (
+        screen_width - window_width
+    ) // 2
+
+    y = screen_y + (
+        screen_height - window_height
+    ) // 2
+
+    # --------------------------------------------------------
+    # Apply geometry
+    # --------------------------------------------------------
+
+    window.setGeometry(
+        x,
+        y,
+        window_width,
+        window_height
+    )
+
+    print(
+        "SCREEN DETECTED:",
+        screen_width,
+        "x",
+        screen_height
+    )
+
+    print(
+        "OPTIMAL EXAM WINDOW:",
+        window_width,
+        "x",
+        window_height
+    )
+
+    print(
+        "WINDOW POSITION:",
+        x,
+        y
+    )
+
+
+# ============================================================
 # CUSTOM WEB PAGE
 # ============================================================
 
@@ -253,7 +350,7 @@ class ExamWebPage(QWebEnginePage):
         super().__init__(parent)
 
         # ----------------------------------------------------
-        # Camera / microphone permissions
+        # Camera / microphone
         # ----------------------------------------------------
 
         self.featurePermissionRequested.connect(
@@ -261,7 +358,7 @@ class ExamWebPage(QWebEnginePage):
         )
 
         # ----------------------------------------------------
-        # Website fullscreen
+        # Fullscreen
         # ----------------------------------------------------
 
         self.fullScreenRequested.connect(
@@ -282,7 +379,7 @@ class ExamWebPage(QWebEnginePage):
         host = url.host().lower()
 
         # ----------------------------------------------------
-        # Allow exam website
+        # Allow only exam website
         # ----------------------------------------------------
 
         if host == ALLOWED_HOST:
@@ -313,7 +410,7 @@ class ExamWebPage(QWebEnginePage):
         return None
 
     # ========================================================
-    # CAMERA / MICROPHONE
+    # CAMERA / MICROPHONE PERMISSIONS
     # ========================================================
 
     def handle_permission_request(
@@ -405,7 +502,7 @@ class ExamWebPage(QWebEnginePage):
         else:
 
             print(
-                "Unknown permission denied:",
+                "Unknown permission DENIED:",
                 feature
             )
 
@@ -416,7 +513,7 @@ class ExamWebPage(QWebEnginePage):
             )
 
     # ========================================================
-    # FULLSCREEN REQUEST
+    # WEBSITE FULLSCREEN
     # ========================================================
 
     def handle_fullscreen_request(
@@ -443,7 +540,7 @@ class ExamWebPage(QWebEnginePage):
         if host != ALLOWED_HOST:
 
             print(
-                "Fullscreen DENIED:",
+                "FULLSCREEN DENIED:",
                 host
             )
 
@@ -464,13 +561,13 @@ class ExamWebPage(QWebEnginePage):
             )
 
             # ------------------------------------------------
-            # FIRST accept the browser fullscreen request
+            # Accept website request
             # ------------------------------------------------
 
             request.accept()
 
             # ------------------------------------------------
-            # Force Qt fullscreen
+            # Qt fullscreen state
             # ------------------------------------------------
 
             window.setWindowState(
@@ -479,16 +576,10 @@ class ExamWebPage(QWebEnginePage):
                 Qt.WindowFullScreen
             )
 
-            # ------------------------------------------------
-            # Tell Qt to show it
-            # ------------------------------------------------
-
             window.showFullScreen()
 
             # ------------------------------------------------
-            # Force Windows native geometry
-            #
-            # We do this AFTER showFullScreen().
+            # Windows native fullscreen
             # ------------------------------------------------
 
             QTimer.singleShot(
@@ -498,13 +589,15 @@ class ExamWebPage(QWebEnginePage):
                 )
             )
 
-            # ------------------------------------------------
-            # Do it once more after Windows has processed the
-            # first state change.
-            # ------------------------------------------------
-
             QTimer.singleShot(
                 250,
+                lambda: force_windows_fullscreen(
+                    window
+                )
+            )
+
+            QTimer.singleShot(
+                500,
                 lambda: force_windows_fullscreen(
                     window
                 )
@@ -515,12 +608,12 @@ class ExamWebPage(QWebEnginePage):
             # ------------------------------------------------
 
             QTimer.singleShot(
-                300,
+                600,
                 lambda: self.view().setFocus()
             )
 
             print(
-                "Qt FULLSCREEN STATE:",
+                "Qt FULLSCREEN:",
                 window.isFullScreen()
             )
 
@@ -535,10 +628,6 @@ class ExamWebPage(QWebEnginePage):
             )
 
             request.accept()
-
-            # ------------------------------------------------
-            # Restore maximized kiosk browser
-            # ------------------------------------------------
 
             QTimer.singleShot(
                 50,
@@ -574,10 +663,6 @@ class ExamEventFilter(QObject):
         event
     ):
 
-        # ----------------------------------------------------
-        # Only process keyboard presses
-        # ----------------------------------------------------
-
         if event.type() == QEvent.KeyPress:
 
             key = event.key()
@@ -604,7 +689,7 @@ class ExamEventFilter(QObject):
                 return True
 
             # =================================================
-            # ESC
+            # NORMAL ESC
             # =================================================
 
             if key == Qt.Key_Escape:
@@ -668,7 +753,7 @@ class ExamEventFilter(QObject):
 
             # =================================================
             # CTRL + W
-            # CLOSE
+            # CLOSE WINDOW
             # =================================================
 
             if (
@@ -764,6 +849,9 @@ class ExamEventFilter(QObject):
                 return True
 
             # =================================================
+            # BLOCK ALL BROWSER TAB SWITCHING
+            #
+            # CTRL + TAB
             # CTRL + SHIFT + TAB
             # =================================================
 
@@ -771,21 +859,74 @@ class ExamEventFilter(QObject):
                 key == Qt.Key_Tab
                 and
                 modifiers & Qt.ControlModifier
-                and
-                modifiers & Qt.ShiftModifier
             ):
+
+                print(
+                    "BLOCKED TAB SWITCH"
+                )
 
                 return True
 
             # =================================================
-            # CTRL + TAB
+            # CTRL + PAGE UP
             # =================================================
 
             if (
-                key == Qt.Key_Tab
+                key == Qt.Key_PageUp
                 and
                 modifiers & Qt.ControlModifier
             ):
+
+                print(
+                    "BLOCKED TAB SWITCH"
+                )
+
+                return True
+
+            # =================================================
+            # CTRL + PAGE DOWN
+            # =================================================
+
+            if (
+                key == Qt.Key_PageDown
+                and
+                modifiers & Qt.ControlModifier
+            ):
+
+                print(
+                    "BLOCKED TAB SWITCH"
+                )
+
+                return True
+
+            # =================================================
+            # CTRL + 1 ... 9
+            #
+            # Browser tab selection
+            # =================================================
+
+            tab_number_keys = [
+                Qt.Key_0,
+                Qt.Key_1,
+                Qt.Key_2,
+                Qt.Key_3,
+                Qt.Key_4,
+                Qt.Key_5,
+                Qt.Key_6,
+                Qt.Key_7,
+                Qt.Key_8,
+                Qt.Key_9
+            ]
+
+            if (
+                key in tab_number_keys
+                and
+                modifiers & Qt.ControlModifier
+            ):
+
+                print(
+                    "BLOCKED TAB NUMBER SHORTCUT"
+                )
 
                 return True
 
@@ -832,17 +973,16 @@ class ExamBrowser(QMainWindow):
         super().__init__()
 
         # ====================================================
-        # WINDOW
+        # WINDOW TITLE
         # ====================================================
 
         self.setWindowTitle(
             "Exam Browser"
         )
 
-        # ----------------------------------------------------
-        # IMPORTANT:
-        # No WindowStaysOnTopHint.
-        # ----------------------------------------------------
+        # ====================================================
+        # KIOSK WINDOW
+        # ====================================================
 
         self.setWindowFlags(
             Qt.Window |
@@ -892,7 +1032,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # RIGHT CLICK DISABLED
+        # DISABLE RIGHT CLICK
         # ====================================================
 
         self.browser.setContextMenuPolicy(
@@ -900,7 +1040,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # ZERO MARGINS
+        # REMOVE WEB VIEW MARGINS
         # ====================================================
 
         self.browser.setContentsMargins(
@@ -925,7 +1065,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # CENTRAL WIDGET
+        # SET CENTRAL WIDGET
         # ====================================================
 
         self.setCentralWidget(
@@ -933,7 +1073,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # LOAD WEBSITE
+        # LOAD EXAM
         # ====================================================
 
         self.browser.setUrl(
@@ -969,15 +1109,18 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # INITIAL WINDOW
-        #
-        # IMPORTANT:
-        # NOT fullscreen here.
-        #
-        # Candidate must click Start Exam.
+        # OPTIMAL INITIAL SIZE
         # ====================================================
 
-        self.showMaximized()
+        set_optimal_exam_window_size(
+            self
+        )
+
+        # ====================================================
+        # SHOW
+        # ====================================================
+
+        self.show()
 
         self.raise_()
 
@@ -1094,7 +1237,7 @@ def main():
 
 
 # ============================================================
-# START APPLICATION
+# START
 # ============================================================
 
 if __name__ == "__main__":
