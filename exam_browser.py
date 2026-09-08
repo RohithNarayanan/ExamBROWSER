@@ -1,16 +1,17 @@
 import sys
+import ctypes
 
 from PyQt5.QtCore import (
     QUrl,
     Qt,
     QObject,
-    QEvent
+    QEvent,
+    QTimer
 )
 
 from PyQt5.QtWidgets import (
     QApplication,
-    QMainWindow,
-    QMessageBox
+    QMainWindow
 )
 
 from PyQt5.QtWebEngineWidgets import (
@@ -30,6 +31,218 @@ ALLOWED_HOST = "exam-examplat.vercel.app"
 
 
 # ============================================================
+# WINDOWS API
+# ============================================================
+
+# These functions make fullscreen reliable on Windows.
+# Qt's showFullScreen() can report True while Windows still
+# keeps the actual window at its previous small geometry.
+
+user32 = ctypes.windll.user32
+
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+SWP_SHOWWINDOW = 0x0040
+
+GWL_STYLE = -16
+
+WS_CAPTION = 0x00C00000
+WS_THICKFRAME = 0x00040000
+WS_MINIMIZE = 0x20000000
+WS_MAXIMIZE = 0x01000000
+WS_SYSMENU = 0x00080000
+
+
+def force_windows_fullscreen(window):
+    """
+    Force the native Windows window to occupy the complete
+    monitor.
+
+    This is intentionally used in addition to Qt's
+    showFullScreen() because Windows can sometimes retain
+    the previous small geometry.
+    """
+
+    try:
+
+        hwnd = int(window.winId())
+
+        # ----------------------------------------------------
+        # Get monitor dimensions
+        # ----------------------------------------------------
+
+        screen = QApplication.primaryScreen()
+
+        if screen is None:
+            return
+
+        geometry = screen.geometry()
+
+        x = geometry.x()
+        y = geometry.y()
+
+        width = geometry.width()
+        height = geometry.height()
+
+        print(
+            "FORCING WINDOWS FULLSCREEN:",
+            x,
+            y,
+            width,
+            height
+        )
+
+        # ----------------------------------------------------
+        # Remove normal window decorations
+        # ----------------------------------------------------
+
+        style = user32.GetWindowLongW(
+            hwnd,
+            GWL_STYLE
+        )
+
+        style &= ~WS_CAPTION
+        style &= ~WS_THICKFRAME
+        style &= ~WS_MINIMIZE
+        style &= ~WS_MAXIMIZE
+        style &= ~WS_SYSMENU
+
+        user32.SetWindowLongW(
+            hwnd,
+            GWL_STYLE,
+            style
+        )
+
+        # ----------------------------------------------------
+        # Force exact monitor geometry
+        # ----------------------------------------------------
+
+        user32.SetWindowPos(
+            hwnd,
+            0,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER
+            |
+            SWP_NOACTIVATE
+            |
+            SWP_FRAMECHANGED
+            |
+            SWP_SHOWWINDOW
+        )
+
+        # ----------------------------------------------------
+        # Tell Qt that it is fullscreen too
+        # ----------------------------------------------------
+
+        window.setWindowState(
+            window.windowState()
+            |
+            Qt.WindowFullScreen
+        )
+
+        window.show()
+
+        # ----------------------------------------------------
+        # Force geometry again through Qt
+        # ----------------------------------------------------
+
+        window.setGeometry(
+            geometry
+        )
+
+        window.raise_()
+        window.activateWindow()
+
+        print(
+            "WINDOW SIZE AFTER FORCE:",
+            window.width(),
+            "x",
+            window.height()
+        )
+
+    except Exception as e:
+
+        print(
+            "Windows fullscreen error:",
+            e
+        )
+
+
+def restore_windows_maximized(window):
+    """
+    Restore the application to a normal maximized kiosk
+    window after fullscreen is exited.
+    """
+
+    try:
+
+        hwnd = int(window.winId())
+
+        # ----------------------------------------------------
+        # Remove Qt fullscreen state
+        # ----------------------------------------------------
+
+        window.setWindowState(
+            window.windowState()
+            &
+            ~Qt.WindowFullScreen
+        )
+
+        # ----------------------------------------------------
+        # Restore normal Windows style
+        # ----------------------------------------------------
+
+        style = user32.GetWindowLongW(
+            hwnd,
+            GWL_STYLE
+        )
+
+        style |= WS_CAPTION
+        style |= WS_THICKFRAME
+        style |= WS_MINIMIZE
+        style |= WS_MAXIMIZE
+        style |= WS_SYSMENU
+
+        user32.SetWindowLongW(
+            hwnd,
+            GWL_STYLE,
+            style
+        )
+
+        # ----------------------------------------------------
+        # Restore frameless kiosk style through Qt
+        # ----------------------------------------------------
+
+        window.setWindowFlags(
+            Qt.Window |
+            Qt.FramelessWindowHint
+        )
+
+        window.showMaximized()
+
+        window.raise_()
+        window.activateWindow()
+
+        print(
+            "WINDOW RESTORED TO MAXIMIZED:",
+            window.width(),
+            "x",
+            window.height()
+        )
+
+    except Exception as e:
+
+        print(
+            "Restore window error:",
+            e
+        )
+
+
+# ============================================================
 # CUSTOM WEB PAGE
 # ============================================================
 
@@ -40,7 +253,7 @@ class ExamWebPage(QWebEnginePage):
         super().__init__(parent)
 
         # ----------------------------------------------------
-        # CAMERA / MICROPHONE PERMISSION REQUEST
+        # Camera / microphone permissions
         # ----------------------------------------------------
 
         self.featurePermissionRequested.connect(
@@ -48,7 +261,7 @@ class ExamWebPage(QWebEnginePage):
         )
 
         # ----------------------------------------------------
-        # WEBSITE FULLSCREEN REQUEST
+        # Website fullscreen
         # ----------------------------------------------------
 
         self.fullScreenRequested.connect(
@@ -68,17 +281,18 @@ class ExamWebPage(QWebEnginePage):
 
         host = url.host().lower()
 
-        # Allow ONLY your exam website
-        if host == ALLOWED_HOST:
+        # ----------------------------------------------------
+        # Allow exam website
+        # ----------------------------------------------------
 
-            print(
-                "Allowed navigation:",
-                url.toString()
-            )
+        if host == ALLOWED_HOST:
 
             return True
 
+        # ----------------------------------------------------
         # Block everything else
+        # ----------------------------------------------------
+
         print(
             "BLOCKED EXTERNAL NAVIGATION:",
             url.toString()
@@ -99,7 +313,7 @@ class ExamWebPage(QWebEnginePage):
         return None
 
     # ========================================================
-    # CAMERA / MICROPHONE PERMISSION
+    # CAMERA / MICROPHONE
     # ========================================================
 
     def handle_permission_request(
@@ -110,20 +324,22 @@ class ExamWebPage(QWebEnginePage):
 
         host = origin.host().lower()
 
-        print("\n================================")
-        print("PERMISSION REQUEST")
-        print("Origin:", origin.toString())
-        print("Feature:", feature)
-        print("================================")
+        print(
+            "Permission requested:",
+            origin.toString(),
+            "/",
+            feature
+        )
 
         # ----------------------------------------------------
-        # ONLY YOUR EXAM WEBSITE
+        # Only exam website can access devices
         # ----------------------------------------------------
 
         if host != ALLOWED_HOST:
 
             print(
-                "Permission DENIED - wrong website"
+                "Permission DENIED:",
+                host
             )
 
             self.setFeaturePermission(
@@ -134,172 +350,73 @@ class ExamWebPage(QWebEnginePage):
 
             return
 
-        # ====================================================
+        # ----------------------------------------------------
         # CAMERA
-        # ====================================================
+        # ----------------------------------------------------
 
         if feature == QWebEnginePage.MediaVideoCapture:
 
             print(
-                "CAMERA permission requested"
+                "CAMERA permission granted"
             )
 
-            answer = QMessageBox.question(
-                self.view(),
-                "Camera Permission",
-                (
-                    "The exam website wants to access "
-                    "your camera.\n\n"
-                    "Camera access is required for "
-                    "this examination.\n\n"
-                    "Do you want to allow camera access?"
-                ),
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes
+            self.setFeaturePermission(
+                origin,
+                feature,
+                QWebEnginePage.PermissionGrantedByUser
             )
 
-            if answer == QMessageBox.Yes:
-
-                print(
-                    "CAMERA → ALLOWED"
-                )
-
-                self.setFeaturePermission(
-                    origin,
-                    feature,
-                    QWebEnginePage.PermissionGrantedByUser
-                )
-
-            else:
-
-                print(
-                    "CAMERA → DENIED"
-                )
-
-                self.setFeaturePermission(
-                    origin,
-                    feature,
-                    QWebEnginePage.PermissionDeniedByUser
-                )
-
-            return
-
-        # ====================================================
+        # ----------------------------------------------------
         # MICROPHONE
-        # ====================================================
+        # ----------------------------------------------------
 
-        if feature == QWebEnginePage.MediaAudioCapture:
+        elif feature == QWebEnginePage.MediaAudioCapture:
 
             print(
-                "MICROPHONE permission requested"
+                "MICROPHONE permission granted"
             )
 
-            answer = QMessageBox.question(
-                self.view(),
-                "Microphone Permission",
-                (
-                    "The exam website wants to access "
-                    "your microphone.\n\n"
-                    "Microphone access is required for "
-                    "this examination.\n\n"
-                    "Do you want to allow microphone access?"
-                ),
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes
+            self.setFeaturePermission(
+                origin,
+                feature,
+                QWebEnginePage.PermissionGrantedByUser
             )
 
-            if answer == QMessageBox.Yes:
-
-                print(
-                    "MICROPHONE → ALLOWED"
-                )
-
-                self.setFeaturePermission(
-                    origin,
-                    feature,
-                    QWebEnginePage.PermissionGrantedByUser
-                )
-
-            else:
-
-                print(
-                    "MICROPHONE → DENIED"
-                )
-
-                self.setFeaturePermission(
-                    origin,
-                    feature,
-                    QWebEnginePage.PermissionDeniedByUser
-                )
-
-            return
-
-        # ====================================================
+        # ----------------------------------------------------
         # CAMERA + MICROPHONE
-        # ====================================================
+        # ----------------------------------------------------
 
-        if feature == QWebEnginePage.MediaAudioVideoCapture:
+        elif feature == QWebEnginePage.MediaAudioVideoCapture:
 
             print(
-                "CAMERA + MICROPHONE permission requested"
+                "CAMERA + MICROPHONE permission granted"
             )
 
-            answer = QMessageBox.question(
-                self.view(),
-                "Camera & Microphone Permission",
-                (
-                    "The exam website wants access to:\n\n"
-                    "📷 Camera\n"
-                    "🎤 Microphone\n\n"
-                    "Both are required for this examination.\n\n"
-                    "Do you want to allow both?"
-                ),
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.Yes
+            self.setFeaturePermission(
+                origin,
+                feature,
+                QWebEnginePage.PermissionGrantedByUser
             )
 
-            if answer == QMessageBox.Yes:
+        # ----------------------------------------------------
+        # Unknown permission
+        # ----------------------------------------------------
 
-                print(
-                    "CAMERA + MICROPHONE → ALLOWED"
-                )
+        else:
 
-                self.setFeaturePermission(
-                    origin,
-                    feature,
-                    QWebEnginePage.PermissionGrantedByUser
-                )
+            print(
+                "Unknown permission denied:",
+                feature
+            )
 
-            else:
-
-                print(
-                    "CAMERA + MICROPHONE → DENIED"
-                )
-
-                self.setFeaturePermission(
-                    origin,
-                    feature,
-                    QWebEnginePage.PermissionDeniedByUser
-                )
-
-            return
-
-        # ====================================================
-        # UNKNOWN PERMISSION
-        # ====================================================
-
-        print(
-            "Unknown permission → DENIED"
-        )
-
-        self.setFeaturePermission(
-            origin,
-            feature,
-            QWebEnginePage.PermissionDeniedByUser
-        )
+            self.setFeaturePermission(
+                origin,
+                feature,
+                QWebEnginePage.PermissionDeniedByUser
+            )
 
     # ========================================================
-    # WEBSITE FULLSCREEN REQUEST
+    # FULLSCREEN REQUEST
     # ========================================================
 
     def handle_fullscreen_request(
@@ -307,29 +424,34 @@ class ExamWebPage(QWebEnginePage):
         request
     ):
 
+        print(
+            "=========================================="
+        )
+
+        print(
+            "WEBSITE FULLSCREEN REQUEST"
+        )
+
         origin = request.origin()
 
         host = origin.host().lower()
 
-        print("\n================================")
-        print("FULLSCREEN REQUEST")
-        print("Origin:", origin.toString())
-        print("Entering:", request.toggleOn())
-        print("================================")
-
         # ----------------------------------------------------
-        # ONLY EXAM WEBSITE CAN ENTER FULLSCREEN
+        # Security check
         # ----------------------------------------------------
 
         if host != ALLOWED_HOST:
 
             print(
-                "Fullscreen DENIED - wrong website"
+                "Fullscreen DENIED:",
+                host
             )
 
             request.reject()
 
             return
+
+        window = self.view().window()
 
         # ====================================================
         # ENTER FULLSCREEN
@@ -338,63 +460,96 @@ class ExamWebPage(QWebEnginePage):
         if request.toggleOn():
 
             print(
-                "Website requested fullscreen."
+                "ENTERING WEBSITE FULLSCREEN..."
             )
 
             # ------------------------------------------------
-            # ACCEPT WEBSITE FULLSCREEN REQUEST
+            # FIRST accept the browser fullscreen request
             # ------------------------------------------------
 
             request.accept()
 
             # ------------------------------------------------
-            # IMPORTANT:
-            #
-            # Qt documentation says accepting the web
-            # fullscreen request makes the element fill
-            # the viewport, but the APPLICATION itself
-            # must put the window into fullscreen.
+            # Force Qt fullscreen
             # ------------------------------------------------
 
-            window = self.view().window()
+            window.setWindowState(
+                window.windowState()
+                |
+                Qt.WindowFullScreen
+            )
+
+            # ------------------------------------------------
+            # Tell Qt to show it
+            # ------------------------------------------------
 
             window.showFullScreen()
 
-            window.raise_()
+            # ------------------------------------------------
+            # Force Windows native geometry
+            #
+            # We do this AFTER showFullScreen().
+            # ------------------------------------------------
 
-            window.activateWindow()
+            QTimer.singleShot(
+                50,
+                lambda: force_windows_fullscreen(
+                    window
+                )
+            )
 
-            self.view().setFocus()
+            # ------------------------------------------------
+            # Do it once more after Windows has processed the
+            # first state change.
+            # ------------------------------------------------
+
+            QTimer.singleShot(
+                250,
+                lambda: force_windows_fullscreen(
+                    window
+                )
+            )
+
+            # ------------------------------------------------
+            # Focus browser
+            # ------------------------------------------------
+
+            QTimer.singleShot(
+                300,
+                lambda: self.view().setFocus()
+            )
 
             print(
-                "EXAM WINDOW → FULLSCREEN"
+                "Qt FULLSCREEN STATE:",
+                window.isFullScreen()
             )
 
         # ====================================================
-        # EXIT WEBSITE FULLSCREEN
+        # EXIT FULLSCREEN
         # ====================================================
 
         else:
 
             print(
-                "Website requested exit fullscreen."
+                "WEBSITE REQUESTED FULLSCREEN EXIT"
             )
 
             request.accept()
 
-            # We intentionally do NOT automatically
-            # force fullscreen again here.
+            # ------------------------------------------------
+            # Restore maximized kiosk browser
+            # ------------------------------------------------
 
-            window = self.view().window()
+            QTimer.singleShot(
+                50,
+                lambda: restore_windows_maximized(
+                    window
+                )
+            )
 
-            window.showMaximized()
-
-            window.raise_()
-
-            window.activateWindow()
-
-            print(
-                "EXAM WINDOW → MAXIMIZED"
+            QTimer.singleShot(
+                300,
+                lambda: self.view().setFocus()
             )
 
 
@@ -419,6 +574,10 @@ class ExamEventFilter(QObject):
         event
     ):
 
+        # ----------------------------------------------------
+        # Only process keyboard presses
+        # ----------------------------------------------------
+
         if event.type() == QEvent.KeyPress:
 
             key = event.key()
@@ -427,16 +586,17 @@ class ExamEventFilter(QObject):
 
             # =================================================
             # SHIFT + ESC
-            # EXIT EXAM BROWSER
+            # EXIT EXAM
             # =================================================
 
             if (
                 key == Qt.Key_Escape
-                and modifiers & Qt.ShiftModifier
+                and
+                modifiers & Qt.ShiftModifier
             ):
 
                 print(
-                    "SHIFT + ESC → EXIT"
+                    "SHIFT + ESC -> EXIT EXAM"
                 )
 
                 self.browser_window.exit_exam()
@@ -444,7 +604,7 @@ class ExamEventFilter(QObject):
                 return True
 
             # =================================================
-            # NORMAL ESCAPE
+            # ESC
             # =================================================
 
             if key == Qt.Key_Escape:
@@ -469,50 +629,59 @@ class ExamEventFilter(QObject):
 
             # =================================================
             # CTRL + L
+            # ADDRESS BAR
             # =================================================
 
             if (
                 key == Qt.Key_L
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # CTRL + T
+            # NEW TAB
             # =================================================
 
             if (
                 key == Qt.Key_T
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # CTRL + N
+            # NEW WINDOW
             # =================================================
 
             if (
                 key == Qt.Key_N
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # CTRL + W
+            # CLOSE
             # =================================================
 
             if (
                 key == Qt.Key_W
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # CTRL + SHIFT + I
+            # DEVTOOLS
             # =================================================
 
             if (
@@ -527,6 +696,7 @@ class ExamEventFilter(QObject):
 
             # =================================================
             # CTRL + SHIFT + J
+            # CONSOLE
             # =================================================
 
             if (
@@ -541,6 +711,7 @@ class ExamEventFilter(QObject):
 
             # =================================================
             # CTRL + SHIFT + C
+            # INSPECT
             # =================================================
 
             if (
@@ -555,33 +726,53 @@ class ExamEventFilter(QObject):
 
             # =================================================
             # CTRL + U
+            # VIEW SOURCE
             # =================================================
 
             if (
                 key == Qt.Key_U
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # CTRL + P
+            # PRINT
             # =================================================
 
             if (
                 key == Qt.Key_P
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # CTRL + S
+            # SAVE
             # =================================================
 
             if (
                 key == Qt.Key_S
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
+            ):
+
+                return True
+
+            # =================================================
+            # CTRL + SHIFT + TAB
+            # =================================================
+
+            if (
+                key == Qt.Key_Tab
+                and
+                modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ShiftModifier
             ):
 
                 return True
@@ -592,29 +783,34 @@ class ExamEventFilter(QObject):
 
             if (
                 key == Qt.Key_Tab
-                and modifiers & Qt.ControlModifier
+                and
+                modifiers & Qt.ControlModifier
             ):
 
                 return True
 
             # =================================================
             # ALT + LEFT
+            # BACK
             # =================================================
 
             if (
                 key == Qt.Key_Left
-                and modifiers & Qt.AltModifier
+                and
+                modifiers & Qt.AltModifier
             ):
 
                 return True
 
             # =================================================
             # ALT + RIGHT
+            # FORWARD
             # =================================================
 
             if (
                 key == Qt.Key_Right
-                and modifiers & Qt.AltModifier
+                and
+                modifiers & Qt.AltModifier
             ):
 
                 return True
@@ -626,7 +822,7 @@ class ExamEventFilter(QObject):
 
 
 # ============================================================
-# EXAM BROWSER
+# MAIN EXAM BROWSER
 # ============================================================
 
 class ExamBrowser(QMainWindow):
@@ -636,27 +832,31 @@ class ExamBrowser(QMainWindow):
         super().__init__()
 
         # ====================================================
-        # WINDOW SETTINGS
+        # WINDOW
         # ====================================================
 
         self.setWindowTitle(
             "Exam Browser"
         )
 
+        # ----------------------------------------------------
+        # IMPORTANT:
+        # No WindowStaysOnTopHint.
+        # ----------------------------------------------------
+
         self.setWindowFlags(
-            Qt.Window
-            | Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
+            Qt.Window |
+            Qt.FramelessWindowHint
         )
 
         # ====================================================
-        # CREATE WEB VIEW
+        # WEB VIEW
         # ====================================================
 
         self.browser = QWebEngineView()
 
         # ====================================================
-        # CREATE CUSTOM PAGE
+        # CUSTOM PAGE
         # ====================================================
 
         self.page = ExamWebPage(
@@ -668,25 +868,31 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # ENABLE WEBSITE FULLSCREEN SUPPORT
+        # WEB ENGINE SETTINGS
         # ====================================================
 
-        self.browser.settings().setAttribute(
+        settings = self.browser.settings()
+
+        # ----------------------------------------------------
+        # Fullscreen support
+        # ----------------------------------------------------
+
+        settings.setAttribute(
             QWebEngineSettings.FullScreenSupportEnabled,
             True
         )
 
-        # ====================================================
-        # JAVASCRIPT
-        # ====================================================
+        # ----------------------------------------------------
+        # JavaScript
+        # ----------------------------------------------------
 
-        self.browser.settings().setAttribute(
+        settings.setAttribute(
             QWebEngineSettings.JavascriptEnabled,
             True
         )
 
         # ====================================================
-        # DISABLE RIGHT CLICK
+        # RIGHT CLICK DISABLED
         # ====================================================
 
         self.browser.setContextMenuPolicy(
@@ -694,7 +900,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # REMOVE MARGINS
+        # ZERO MARGINS
         # ====================================================
 
         self.browser.setContentsMargins(
@@ -705,7 +911,21 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # MAKE WEBPAGE THE ENTIRE WINDOW
+        # WEB VIEW STYLE
+        # ====================================================
+
+        self.browser.setStyleSheet(
+            """
+            QWebEngineView {
+                border: 0px;
+                margin: 0px;
+                padding: 0px;
+            }
+            """
+        )
+
+        # ====================================================
+        # CENTRAL WIDGET
         # ====================================================
 
         self.setCentralWidget(
@@ -713,7 +933,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # LOAD EXAM WEBSITE
+        # LOAD WEBSITE
         # ====================================================
 
         self.browser.setUrl(
@@ -733,7 +953,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # PAGE LOADED
+        # PAGE LOAD
         # ====================================================
 
         self.browser.loadFinished.connect(
@@ -741,7 +961,7 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # DISABLE DRAG/DROP
+        # DISABLE DRAG / DROP
         # ====================================================
 
         self.setAcceptDrops(
@@ -749,20 +969,12 @@ class ExamBrowser(QMainWindow):
         )
 
         # ====================================================
-        # IMPORTANT
+        # INITIAL WINDOW
         #
-        # DO NOT START FULLSCREEN.
+        # IMPORTANT:
+        # NOT fullscreen here.
         #
-        # The student must first:
-        #
-        # 1. Login
-        # 2. Enable camera
-        # 3. Enable microphone
-        # 4. Capture verification photo
-        # 5. Accept terms
-        # 6. Click Start Exam
-        #
-        # ONLY THEN does the website request fullscreen.
+        # Candidate must click Start Exam.
         # ====================================================
 
         self.showMaximized()
@@ -793,17 +1005,19 @@ class ExamBrowser(QMainWindow):
         else:
 
             print(
-                "Failed to load exam website."
+                "FAILED TO LOAD EXAM WEBSITE."
             )
 
     # ========================================================
     # EXIT EXAM
     # ========================================================
 
-    def exit_exam(self):
+    def exit_exam(
+        self
+    ):
 
         print(
-            "Exiting exam browser..."
+            "EXITING EXAM BROWSER..."
         )
 
         QApplication.quit()
@@ -817,10 +1031,14 @@ class ExamBrowser(QMainWindow):
         event
     ):
 
+        print(
+            "NORMAL CLOSE BLOCKED."
+        )
+
         event.ignore()
 
     # ========================================================
-    # BLOCK DRAGGING
+    # BLOCK DRAG
     # ========================================================
 
     def dragEnterEvent(
@@ -829,6 +1047,10 @@ class ExamBrowser(QMainWindow):
     ):
 
         event.ignore()
+
+    # ========================================================
+    # BLOCK DROP
+    # ========================================================
 
     def dropEvent(
         self,
@@ -848,11 +1070,23 @@ def main():
         sys.argv
     )
 
+    # --------------------------------------------------------
+    # Application name
+    # --------------------------------------------------------
+
     app.setApplicationName(
         "Exam Browser"
     )
 
+    # --------------------------------------------------------
+    # Create browser
+    # --------------------------------------------------------
+
     window = ExamBrowser()
+
+    # --------------------------------------------------------
+    # Start application
+    # --------------------------------------------------------
 
     sys.exit(
         app.exec_()
@@ -860,7 +1094,7 @@ def main():
 
 
 # ============================================================
-# START
+# START APPLICATION
 # ============================================================
 
 if __name__ == "__main__":
