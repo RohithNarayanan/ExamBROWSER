@@ -1,4 +1,5 @@
 import sys
+import os
 import ctypes
 
 from PyQt5.QtCore import (
@@ -8,6 +9,8 @@ from PyQt5.QtCore import (
     QEvent,
     QTimer
 )
+
+from PyQt5.QtGui import QIcon
 
 from PyQt5.QtWidgets import (
     QApplication,
@@ -31,6 +34,51 @@ from PyQt5.QtWebEngineWidgets import (
 EXAM_URL = "https://exam-examplat.vercel.app/login"
 
 ALLOWED_HOST = "exam-examplat.vercel.app"
+
+
+# ============================================================
+# APPLICATION ICON
+# ============================================================
+
+ICON_FILE = "exam_browser.ico"
+
+
+def resource_path(filename):
+
+    """
+    Works both when running normally with Python and
+    when packaged into a PyInstaller executable.
+    """
+
+    if getattr(
+        sys,
+        "frozen",
+        False
+    ):
+
+        base_path = getattr(
+            sys,
+            "_MEIPASS",
+            os.path.dirname(
+                sys.executable
+            )
+        )
+
+    else:
+
+        base_path = os.path.dirname(
+            os.path.abspath(__file__)
+        )
+
+    return os.path.join(
+        base_path,
+        filename
+    )
+
+
+ICON_PATH = resource_path(
+    ICON_FILE
+)
 
 
 # ============================================================
@@ -144,6 +192,8 @@ VK_R = 0x52
 
 VK_D = 0x44
 
+VK_E = 0x45
+
 VK_M = 0x4D
 
 VK_1 = 0x31
@@ -234,10 +284,6 @@ class WindowsExamLock:
             return
 
         self.enabled = True
-
-        # ----------------------------------------------------
-        # Windows callback
-        # ----------------------------------------------------
 
         LowLevelKeyboardProc = ctypes.WINFUNCTYPE(
             ctypes.c_int,
@@ -416,7 +462,6 @@ class WindowsExamLock:
 
             # =================================================
             # BLOCK CTRL + ESC
-            # START MENU
             # =================================================
 
             if (
@@ -433,7 +478,6 @@ class WindowsExamLock:
 
             # =================================================
             # BLOCK CTRL + SHIFT + ESC
-            # TASK MANAGER
             # =================================================
 
             if (
@@ -483,10 +527,6 @@ class WindowsExamLock:
                     )
 
                     return 1
-
-        # ----------------------------------------------------
-        # Pass everything else to Windows
-        # ----------------------------------------------------
 
         return user32.CallNextHookEx(
             self.hook,
@@ -699,10 +739,6 @@ def set_optimal_exam_window_size(
 
     screen_height = geometry.height()
 
-    # --------------------------------------------------------
-    # Calculate optimal size
-    # --------------------------------------------------------
-
     width = int(
         screen_width
         *
@@ -714,10 +750,6 @@ def set_optimal_exam_window_size(
         *
         INITIAL_HEIGHT_PERCENT
     )
-
-    # --------------------------------------------------------
-    # Safety limits
-    # --------------------------------------------------------
 
     width = max(
         width,
@@ -738,10 +770,6 @@ def set_optimal_exam_window_size(
         height,
         screen_height
     )
-
-    # --------------------------------------------------------
-    # Center
-    # --------------------------------------------------------
 
     x = screen_x + (
         screen_width - width
@@ -829,17 +857,9 @@ class ExamWebPage(
             parent
         )
 
-        # ----------------------------------------------------
-        # Camera / microphone
-        # ----------------------------------------------------
-
         self.featurePermissionRequested.connect(
             self.handle_permission_request
         )
-
-        # ----------------------------------------------------
-        # Fullscreen
-        # ----------------------------------------------------
 
         self.fullScreenRequested.connect(
             self.handle_fullscreen_request
@@ -1017,10 +1037,6 @@ class ExamWebPage(
 
             window.showFullScreen()
 
-            # ------------------------------------------------
-            # Repeated native fullscreen enforcement
-            # ------------------------------------------------
-
             QTimer.singleShot(
                 50,
                 lambda:
@@ -1097,10 +1113,6 @@ class ZoomControls(
 
         self.browser = browser
 
-        # ----------------------------------------------------
-        # Layout
-        # ----------------------------------------------------
-
         layout = QHBoxLayout(
             self
         )
@@ -1116,25 +1128,13 @@ class ZoomControls(
             4
         )
 
-        # ----------------------------------------------------
-        # Zoom out
-        # ----------------------------------------------------
-
         self.zoom_out_button = QPushButton(
             "−"
         )
 
-        # ----------------------------------------------------
-        # Zoom in
-        # ----------------------------------------------------
-
         self.zoom_in_button = QPushButton(
             "+"
         )
-
-        # ----------------------------------------------------
-        # Size
-        # ----------------------------------------------------
 
         self.zoom_out_button.setFixedSize(
             42,
@@ -1147,9 +1147,7 @@ class ZoomControls(
         )
 
         # ----------------------------------------------------
-        # Tooltips
-        #
-        # They ONLY appear when hovered.
+        # Tooltips only appear when hovering
         # ----------------------------------------------------
 
         self.zoom_out_button.setToolTip(
@@ -1160,12 +1158,7 @@ class ZoomControls(
             "Zoom in"
         )
 
-        # ----------------------------------------------------
-        # Tooltip delay
-        # ----------------------------------------------------
-
-        self.zoom_out_button.setStyleSheet(
-            """
+        button_style = """
             QPushButton {
                 background: rgba(20, 20, 20, 225);
                 color: white;
@@ -1189,40 +1182,15 @@ class ZoomControls(
                 border: 1px solid #555555;
                 padding: 5px;
             }
-            """
+        """
+
+        self.zoom_out_button.setStyleSheet(
+            button_style
         )
 
         self.zoom_in_button.setStyleSheet(
-            """
-            QPushButton {
-                background: rgba(20, 20, 20, 225);
-                color: white;
-                border: 1px solid rgba(255,255,255,90);
-                border-radius: 7px;
-                font-size: 22px;
-                font-weight: bold;
-            }
-
-            QPushButton:hover {
-                background: rgba(55,55,55,240);
-            }
-
-            QPushButton:pressed {
-                background: rgba(80,80,80,245);
-            }
-
-            QToolTip {
-                background: #222222;
-                color: white;
-                border: 1px solid #555555;
-                padding: 5px;
-            }
-            """
+            button_style
         )
-
-        # ----------------------------------------------------
-        # Add buttons
-        # ----------------------------------------------------
 
         layout.addWidget(
             self.zoom_out_button
@@ -1232,10 +1200,6 @@ class ZoomControls(
             self.zoom_in_button
         )
 
-        # ----------------------------------------------------
-        # Connections
-        # ----------------------------------------------------
-
         self.zoom_out_button.clicked.connect(
             self.zoom_out
         )
@@ -1243,10 +1207,6 @@ class ZoomControls(
         self.zoom_in_button.clicked.connect(
             self.zoom_in
         )
-
-        # ----------------------------------------------------
-        # Bottom-left
-        # ----------------------------------------------------
 
         self.adjust_position()
 
@@ -1272,6 +1232,8 @@ class ZoomControls(
                 -
                 12
             )
+
+            self.raise_()
 
     # ========================================================
     # ZOOM IN
@@ -1342,6 +1304,32 @@ class ExamBrowser(
             "Exam Browser"
         )
 
+        # ----------------------------------------------------
+        # APPLICATION WINDOW ICON
+        # ----------------------------------------------------
+
+        if os.path.exists(
+            ICON_PATH
+        ):
+
+            self.setWindowIcon(
+                QIcon(
+                    ICON_PATH
+                )
+            )
+
+            print(
+                "APPLICATION ICON LOADED:",
+                ICON_PATH
+            )
+
+        else:
+
+            print(
+                "WARNING: ICON NOT FOUND:",
+                ICON_PATH
+            )
+
         self.setWindowFlags(
             Qt.Window |
             Qt.FramelessWindowHint
@@ -1390,7 +1378,7 @@ class ExamBrowser(
         )
 
         # ====================================================
-        # MARGINS
+        # WEB VIEW STYLE
         # ====================================================
 
         self.browser.setContentsMargins(
@@ -1431,7 +1419,9 @@ class ExamBrowser(
         # ====================================================
 
         self.browser.setUrl(
-            QUrl(EXAM_URL)
+            QUrl(
+                EXAM_URL
+            )
         )
 
         # ====================================================
@@ -1454,17 +1444,13 @@ class ExamBrowser(
             self
         )
 
-        # ----------------------------------------------------
-        # Install after window is created
-        # ----------------------------------------------------
-
         QTimer.singleShot(
             500,
             self.enable_windows_lock
         )
 
         # ====================================================
-        # LOAD
+        # PAGE LOADED
         # ====================================================
 
         self.browser.loadFinished.connect(
@@ -1472,7 +1458,7 @@ class ExamBrowser(
         )
 
         # ====================================================
-        # NO DRAG/DROP
+        # DRAG / DROP
         # ====================================================
 
         self.setAcceptDrops(
@@ -1480,7 +1466,7 @@ class ExamBrowser(
         )
 
         # ====================================================
-        # OPTIMAL WINDOW
+        # OPTIMAL INITIAL WINDOW
         # ====================================================
 
         set_optimal_exam_window_size(
@@ -1497,6 +1483,12 @@ class ExamBrowser(
 
         # ====================================================
         # SHOW
+        #
+        # IMPORTANT:
+        # We DO NOT call showFullScreen().
+        #
+        # Fullscreen happens only after the website
+        # requests it when Start Exam is clicked.
         # ====================================================
 
         self.show()
@@ -1541,18 +1533,9 @@ class ExamBrowser(
         self
     ):
 
-        # ----------------------------------------------------
-        # Only enforce when browser is fullscreen.
-        # ----------------------------------------------------
-
         if not self.isFullScreen():
 
             return
-
-        # ----------------------------------------------------
-        # If another window receives focus, bring the exam
-        # back.
-        # ----------------------------------------------------
 
         active_window = QApplication.activeWindow()
 
@@ -1582,10 +1565,6 @@ class ExamBrowser(
             print(
                 "EXAM WEBSITE LOADED"
             )
-
-            # ------------------------------------------------
-            # Keep 150% default
-            # ------------------------------------------------
 
             self.browser.setZoomFactor(
                 DEFAULT_ZOOM
@@ -1632,10 +1611,22 @@ class ExamBrowser(
         )
 
         # ----------------------------------------------------
-        # Remove global Windows hook first
+        # Remove global keyboard hook
         # ----------------------------------------------------
 
         self.windows_lock.remove()
+
+        # ----------------------------------------------------
+        # Remove Qt event filter
+        # ----------------------------------------------------
+
+        QApplication.instance().removeEventFilter(
+            self.event_filter
+        )
+
+        # ----------------------------------------------------
+        # Quit
+        # ----------------------------------------------------
 
         QApplication.quit()
 
@@ -1721,7 +1712,7 @@ class ExamEventFilter(
                 return True
 
             # ------------------------------------------------
-            # ESC
+            # NORMAL ESC
             # ------------------------------------------------
 
             if key == Qt.Key_Escape:
@@ -1911,7 +1902,7 @@ class ExamEventFilter(
                 return True
 
             # ------------------------------------------------
-            # CTRL + 0...9
+            # CTRL + 0-9
             # ------------------------------------------------
 
             number_keys = [
@@ -1975,11 +1966,67 @@ def main():
         sys.argv
     )
 
+    # ========================================================
+    # APPLICATION INFORMATION
+    # ========================================================
+
     app.setApplicationName(
         "Exam Browser"
     )
 
+    app.setApplicationDisplayName(
+        "Exam Browser"
+    )
+
+    app.setOrganizationName(
+        "Exam Browser"
+    )
+
+    # ========================================================
+    # APPLICATION ICON
+    # ========================================================
+
+    if os.path.exists(
+        ICON_PATH
+    ):
+
+        app.setWindowIcon(
+            QIcon(
+                ICON_PATH
+            )
+        )
+
+        print(
+            "APPLICATION ICON SET:"
+        )
+
+        print(
+            ICON_PATH
+        )
+
+    else:
+
+        print(
+            "WARNING: exam_browser.ico NOT FOUND"
+        )
+
+        print(
+            "Expected location:"
+        )
+
+        print(
+            ICON_PATH
+        )
+
+    # ========================================================
+    # CREATE BROWSER
+    # ========================================================
+
     window = ExamBrowser()
+
+    # ========================================================
+    # START
+    # ========================================================
 
     sys.exit(
         app.exec_()
@@ -1987,7 +2034,7 @@ def main():
 
 
 # ============================================================
-# START
+# START APPLICATION
 # ============================================================
 
 if __name__ == "__main__":
